@@ -1,0 +1,12 @@
+{
+  "app_name": "FarDesk",
+  "publisher": "Sk Md Jannatul Naeem",
+  "description": "FarDesk Remote Desktop",
+  "website": "https://github.com/jnaeemx/FarDesk",
+  "privacy_url": "https://github.com/jnaeemx/FarDesk/blob/main/docs/fardesk/PRIVACY.md",
+
+  "_server_help": "Fill in id_server and public_key once your server is running (see .github/fardesk/server/README.md). While they are empty, the app uses RustDesk's public test servers.",
+  "id_server": "",
+  "public_key": "",
+  "api_server": ""
+}

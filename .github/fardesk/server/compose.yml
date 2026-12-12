@@ -1,0 +1,24 @@
+# FarDesk server: the ID server (hbbs) that lets PCs find each other by ID,
+# and the relay (hbbr) that carries a session when two PCs can't connect directly.
+# Both are RustDesk Server OSS (AGPL-3.0). install.sh fills in .env and starts them.
+services:
+  hbbs:
+    container_name: fardesk-id
+    image: rustdesk/rustdesk-server:${SERVER_VERSION:-latest}
+    # -k _ : only clients built with this server's key may use it
+    command: hbbs -r ${PUBLIC_ADDRESS}:21117 -k _
+    volumes:
+      - ./data:/root
+    network_mode: host
+    depends_on:
+      - hbbr
+    restart: unless-stopped
+
+  hbbr:
+    container_name: fardesk-relay
+    image: rustdesk/rustdesk-server:${SERVER_VERSION:-latest}
+    command: hbbr -k _
+    volumes:
+      - ./data:/root
+    network_mode: host
+    restart: unless-stopped
