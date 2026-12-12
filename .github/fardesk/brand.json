@@ -4,6 +4,11 @@
   "description": "FarDesk Remote Desktop",
   "website": "https://github.com/jnaeemx/FarDesk",
   "privacy_url": "https://github.com/jnaeemx/FarDesk/blob/main/docs/fardesk/PRIVACY.md",
+  "github_repo": "jnaeemx/FarDesk",
+
+  "_update_help": "FarDesk updates itself from this repository's Releases. It installs only updates whose file list is signed with the key whose public half is below; the private half is the FARDESK_UPDATE_KEY secret.",
+  "update_key_id": "fardesk-2026-1",
+  "update_public_key": "Yv2mg3pl1aoYkG5JRTeS6KwF9150iQ6P9RantDJbFcg=",
 
   "_server_help": "Fill in id_server and public_key once your server is running (see .github/fardesk/server/README.md). While they are empty, the app uses RustDesk's public test servers.",
   "id_server": "",

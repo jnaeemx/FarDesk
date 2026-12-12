@@ -1,9 +1,11 @@
-# Builds FarDesk for Windows (x64): the installer (.msi) and the single-file
-# app (.exe, which can run without installing or install itself).
+# Builds FarDesk for Windows (x64) and publishes it as a GitHub release:
+# the single-file app (.exe, runs straight away or installs itself), the .msi
+# installer, and the signed files installed copies use to update themselves.
 #
-# Runs when anything in .github/fardesk/ changes, or by hand from the Actions tab.
-# The steps follow RustDesk's own Windows job in flutter-build.yml; versions and
-# download hashes are read from that file, so they stay right when RustDesk is updated.
+# Runs when anything in .github/fardesk/ changes, after the weekly RustDesk update
+# job moves the source to a new RustDesk release, or by hand from the Actions tab.
+# Versions, download hashes and the bridge commands come from RustDesk's own
+# workflows in .github/fardesk/upstream-workflows, so they follow RustDesk.
 name: Build FarDesk for Windows
 
 on:
@@ -20,17 +22,21 @@ on:
       - ".github/workflows/fardesk.yml"
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: fardesk-windows-${{ github.ref }}
   cancel-in-progress: true
+
+env:
+  PYTHON_DEPS: python3 -c "import yaml, cryptography" 2>/dev/null || python3 -m pip install --quiet pyyaml cryptography 2>/dev/null || python3 -m pip install --quiet --break-system-packages pyyaml cryptography
 
 jobs:
   config:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.read.outputs.version }}
+      build: ${{ steps.read.outputs.build }}
       name: ${{ steps.read.outputs.name }}
       has_server: ${{ steps.read.outputs.has_server }}
       flutter: ${{ steps.read.outputs.flutter }}
@@ -41,39 +47,99 @@ jobs:
       usbmmidd_sha: ${{ steps.read.outputs.usbmmidd_sha }}
       driver_sha: ${{ steps.read.outputs.driver_sha }}
       adapter_sha: ${{ steps.read.outputs.adapter_sha }}
+      bridge_flutter: ${{ steps.read.outputs.bridge_flutter }}
+      bridge_rust: ${{ steps.read.outputs.bridge_rust }}
+      bridge_tools: ${{ steps.read.outputs.bridge_tools }}
+      topmost_commit: ${{ steps.read.outputs.topmost_commit }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
           persist-credentials: false
+      - run: eval "$PYTHON_DEPS"
       - id: read
+        env:
+          FARDESK_BUILD: ${{ github.run_number }}
         run: |
           python3 .github/fardesk/read_upstream_config.py | tee -a "$GITHUB_OUTPUT"
-      - name: Check that the branding still applies to this RustDesk version
+      - name: Check that FarDesk's changes still apply to this RustDesk version
+        env:
+          FARDESK_BUILD: ${{ github.run_number }}
         run: |
           git submodule update --init --depth 1 libs/hbb_common
           python3 .github/fardesk/apply_branding.py
+          python3 .github/fardesk/apply_updates.py
 
-  generate-bridge:
-    uses: ./.github/workflows/bridge.yml
-    with:
-      use-cache: true
+  bridge:
+    name: Flutter-Rust bridge
+    needs: config
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+          submodules: recursive
 
-  build-topmost-window:
-    uses: ./.github/workflows/third-party-RustDeskTempTopMostWindow.yml
-    with:
-      upload-artifact: true
-      target: windows-2022
-      configuration: Release
-      platform: x64
-      target_version: Windows10
+      - name: Install prerequisites (RustDesk's bridge.yml)
+        run: |
+          eval "$PYTHON_DEPS"
+          python3 .github/fardesk/upstream_step.py bridge.yml "Install prerequisites" > "$RUNNER_TEMP/step.sh"
+          bash -e "$RUNNER_TEMP/step.sh"
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
+        with:
+          toolchain: ${{ needs.config.outputs.bridge_rust }}
+          targets: x86_64-unknown-linux-gnu
+          components: "rustfmt"
+
+      - name: Cache the bridge tools
+        uses: actions/cache@6f8efc29b200d32929f49075959781ed54ec270c # v3
+        with:
+          path: |
+            ~/.cargo/bin/cargo-expand
+            ~/.cargo/bin/flutter_rust_bridge_codegen
+            ~/.cargo/.crates.toml
+            ~/.cargo/.crates2.json
+          key: fardesk-bridge-tools-${{ needs.config.outputs.bridge_tools }}-rust-${{ needs.config.outputs.bridge_rust }}
+
+      - name: Install flutter
+        uses: subosito/flutter-action@2783a3f08e1baf891508463f8c6653c258246225 # v2.12.0
+        with:
+          channel: "stable"
+          flutter-version: ${{ needs.config.outputs.bridge_flutter }}
+
+      - name: Install flutter rust bridge deps (RustDesk's bridge.yml)
+        run: |
+          python3 .github/fardesk/upstream_step.py bridge.yml "Install flutter rust bridge deps" artifact-name=bridge-artifact > "$RUNNER_TEMP/step.sh"
+          bash -e "$RUNNER_TEMP/step.sh"
+
+      - name: Run flutter rust bridge (RustDesk's bridge.yml)
+        run: |
+          python3 .github/fardesk/upstream_step.py bridge.yml "Run flutter rust bridge" artifact-name=bridge-artifact > "$RUNNER_TEMP/step.sh"
+          bash -e "$RUNNER_TEMP/step.sh"
+
+      - name: Upload the bridge files
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: bridge-artifact
+          path: |
+            ./src/bridge_generated.rs
+            ./src/bridge_generated.io.rs
+            ./flutter/lib/generated_bridge.dart
+            ./flutter/lib/generated_bridge.freezed.dart
+            ./flutter/macos/Runner/bridge_generated.h
+            ./flutter/ios/Runner/bridge_generated.h
 
   windows:
     name: Windows x64
-    needs: [config, generate-bridge, build-topmost-window]
+    needs: [config, bridge]
     runs-on: windows-2022
     env:
       APP: ${{ needs.config.outputs.name }}
       VERSION: ${{ needs.config.outputs.version }}
+      BUILD: ${{ needs.config.outputs.build }}
+      FARDESK_BUILD: ${{ needs.config.outputs.build }}
       FLUTTER_VERSION: ${{ needs.config.outputs.flutter }}
       TARGET: x86_64-pc-windows-msvc
       TRIPLET: x64-windows-static
@@ -91,9 +157,11 @@ jobs:
           persist-credentials: false
           submodules: recursive
 
-      - name: Apply FarDesk branding
+      - name: Apply FarDesk's name, icons, server and updater
         shell: bash
-        run: python .github/fardesk/apply_branding.py
+        run: |
+          python .github/fardesk/apply_branding.py
+          python .github/fardesk/apply_updates.py
 
       - name: Restore bridge files
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
@@ -180,10 +248,22 @@ jobs:
         with:
           name: fardesk-${{ env.TARGET }}
 
+      - name: Add MSBuild to PATH
+        uses: microsoft/setup-msbuild@6fb02220983dee41ce7ae257b6f4d8f9bf5ed4ce # v2
+
+      - name: Build the always-on-top helper (privacy mode)
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'RustDeskTempTopMostWindow'
+          git clone https://github.com/rustdesk-org/RustDeskTempTopMostWindow $dir
+          git -C $dir checkout ${{ needs.config.outputs.topmost_commit }}
+          msbuild "$dir/WindowInjection/WindowInjection.vcxproj" -p:Configuration=Release -p:Platform=x64 /p:TargetVersion=Windows10
+          if ($LASTEXITCODE -ne 0) { throw 'always-on-top helper build failed' }
+
       - name: Build
         run: |
           python3 .\build.py --portable --flutter --skip-portable-pack --hwcodec --vram
           mv ./flutter/build/windows/x64/runner/Release ./rustdesk
+          Copy-Item (Join-Path $env:RUNNER_TEMP 'RustDeskTempTopMostWindow/WindowInjection/x64/Release/WindowInjection.dll') ./rustdesk/
 
           # Virtual display driver, as in RustDesk's own build
           Invoke-WebRequest -Uri https://github.com/rustdesk-org/rdev/releases/download/usbmmidd_v2/usbmmidd_v2.zip -OutFile usbmmidd_v2.zip
@@ -216,12 +296,6 @@ jobs:
           runner_res=$(find . -name "Runner.res")
           if [ -n "$runner_res" ]; then cp $runner_res ./libs/portable/Runner.res; fi
 
-      - name: Add the always-on-top helper (privacy mode)
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-        with:
-          name: topmostwindow-artifacts-x64
-          path: "./rustdesk"
-
       - name: Name the program after the app
         shell: bash
         run: |
@@ -236,10 +310,7 @@ jobs:
           python3 ./generate.py -f ../../rustdesk/ -o . -e "../../rustdesk/${APP}.exe"
           popd
           mkdir -p ./dist
-          mv ./target/release/rustdesk-portable-packer.exe "./dist/${APP}-${VERSION}-x64.exe"
-
-      - name: Add MSBuild to PATH
-        uses: microsoft/setup-msbuild@6fb02220983dee41ce7ae257b6f4d8f9bf5ed4ce # v2
+          mv ./target/release/rustdesk-portable-packer.exe "./dist/${APP}-${VERSION}-${BUILD}-x64.exe"
 
       - name: Build the installer (.msi)
         run: |
@@ -248,40 +319,81 @@ jobs:
           nuget restore msi.sln
           msbuild msi.sln -p:Configuration=Release -p:Platform=x64 /p:TargetVersion=Windows10
           $msi = Get-ChildItem ./Package/bin/*/Release/en-us/Package.msi | Select-Object -First 1
-          mv $msi.FullName "../../dist/$env:APP-$env:VERSION-x64.msi"
+          mv $msi.FullName "../../dist/$env:APP-$env:VERSION-$env:BUILD-x64.msi"
           popd
-
-      - name: Checksums
-        shell: bash
-        run: |
-          cd dist
-          sha256sum *.exe *.msi > SHA256SUMS.txt
-          cat SHA256SUMS.txt
-          ls -l
 
       - name: Keep the files with this run
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: ${{ env.APP }}-${{ env.VERSION }}-windows-x64
+          name: ${{ env.APP }}-${{ env.VERSION }}-${{ env.BUILD }}-windows-x64
           path: ./dist
           if-no-files-found: error
 
+  publish:
+    name: Publish release
+    needs: [config, windows]
+    if: github.event_name == 'push' || inputs.publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      APP: ${{ needs.config.outputs.name }}
+      VERSION: ${{ needs.config.outputs.version }}
+      BUILD: ${{ needs.config.outputs.build }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+
+      - name: Get the installers
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: ${{ env.APP }}-${{ env.VERSION }}-${{ env.BUILD }}-windows-x64
+          path: ./dist
+
+      - name: Make the signed update files
+        id: update
+        env:
+          FARDESK_UPDATE_KEY: ${{ secrets.FARDESK_UPDATE_KEY }}
+        run: |
+          eval "$PYTHON_DEPS"
+          python3 .github/fardesk/make_update_files.py dist "$VERSION" "$BUILD"
+          if [ -f dist/fardesk-update.json ]; then
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+            echo "note=Installed copies of $APP update to this version by themselves (Settings › General › Auto update), or when you click **Update** on the home screen." >> "$GITHUB_OUTPUT"
+          else
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "note=This release has no signed update files (the FARDESK_UPDATE_KEY secret is not set), so installed copies won't update to it by themselves." >> "$GITHUB_OUTPUT"
+          fi
+          ls -l dist
+
       - name: Publish release
-        if: github.event_name == 'push' || inputs.publish
         uses: softprops/action-gh-release@de2c0eb89ae2a093876385947365aca7b0e5f844 # v1
         with:
-          tag_name: v${{ env.VERSION }}-${{ github.run_number }}
-          name: ${{ env.APP }} ${{ env.VERSION }} (build ${{ github.run_number }})
-          prerelease: ${{ needs.config.outputs.has_server != 'true' }}
+          tag_name: v${{ env.VERSION }}-${{ env.BUILD }}
+          target_commitish: ${{ github.sha }}
+          name: ${{ env.APP }} ${{ env.VERSION }}-${{ env.BUILD }}
+          prerelease: false
+          generate_release_notes: true
+          fail_on_unmatched_files: false
           body: |
-            **Download:** `${{ env.APP }}-${{ env.VERSION }}-x64.exe` runs straight away (it offers to install itself), or use the `.msi` installer.
+            **Download:** `${{ env.APP }}-${{ env.VERSION }}-${{ env.BUILD }}-x64.exe` runs straight away (it offers to install itself), or use the `.msi` installer.
 
-            ${{ needs.config.outputs.has_server == 'true' && 'Connects through the FarDesk server.' || 'Test build: no FarDesk server is set yet, so it uses RustDesk''s public test servers, which ask the controlling side to sign in.' }}
+            ${{ steps.update.outputs.note }}
+
+            ${{ needs.config.outputs.has_server == 'true' && 'Connects through the FarDesk server.' || 'No FarDesk server is set yet, so this build uses RustDesk''s public test servers, which ask the controlling side to sign in.' }}
 
             The files are not code-signed yet, so Windows SmartScreen or antivirus may warn before running them. Check a download against `SHA256SUMS.txt`.
 
-            FarDesk is based on [RustDesk](https://github.com/rustdesk/rustdesk) ${{ env.VERSION }}, used under the AGPL-3.0 licence. Source code: this repository.
+            FarDesk ${{ env.VERSION }}-${{ env.BUILD }} is build ${{ env.BUILD }} of FarDesk, based on [RustDesk](https://github.com/rustdesk/rustdesk) ${{ env.VERSION }} and used under the AGPL-3.0 licence. Source code: this repository at this release's tag.
           files: |
             ./dist/*.exe
             ./dist/*.msi
+            ./dist/*.json
+            ./dist/*.sig
             ./dist/SHA256SUMS.txt
+
+      - name: Check the update the way installed copies will
+        if: steps.update.outputs.signed == 'true'
+        run: |
+          python3 .github/fardesk/check_update_files.py --expect "v${VERSION}-${BUILD}"

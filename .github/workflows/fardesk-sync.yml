@@ -1,0 +1,67 @@
+# Keeps FarDesk on RustDesk's latest stable release, for its security and bug fixes.
+#
+# Every Monday it asks GitHub for RustDesk's latest stable release. If it is newer
+# than the RustDesk version in this repository, it moves the source to it (keeping
+# all of FarDesk's files), checks that FarDesk's changes still apply, pushes, and
+# starts "Build FarDesk for Windows", which publishes a release that installed
+# copies update to by themselves. If FarDesk's changes no longer fit the new
+# RustDesk, it pushes nothing and opens an issue saying what needs updating.
+name: Update to the latest RustDesk
+
+on:
+  schedule:
+    - cron: "23 4 * * 1"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "RustDesk release to move to (empty: the latest stable release)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+  actions: write
+  issues: write
+
+concurrency:
+  group: fardesk-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+
+      - name: Move to the new RustDesk release
+        id: sync
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          python3 -c "import yaml" 2>/dev/null || python3 -m pip install --quiet pyyaml 2>/dev/null || python3 -m pip install --quiet --break-system-packages pyyaml
+          python3 .github/fardesk/sync_rustdesk.py "$TAG"
+
+      - name: Push and start the FarDesk build
+        if: steps.sync.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git push origin HEAD:main
+          gh workflow run fardesk.yml --ref main -f publish=true
+          echo "Moved from RustDesk ${{ steps.sync.outputs.previous }} to ${{ steps.sync.outputs.version }}; the FarDesk build has started." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Open an issue if it didn't work
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="Automatic RustDesk update needs attention"
+          if [ -z "$(gh issue list --state open --search "in:title \"$title\"" --json number --jq '.[].number')" ]; then
+            gh issue create --title "$title" --body "The weekly job that moves FarDesk to RustDesk's latest release stopped without pushing anything, so FarDesk stays on its current version and nothing reached users.
+
+          Details: $RUN_URL
+
+          Usually this means RustDesk changed a line that one of FarDesk's scripts in \`.github/fardesk/\` edits. The log names the file and the line. Once the script is updated, run **Update to the latest RustDesk** again from the Actions tab."
+          fi

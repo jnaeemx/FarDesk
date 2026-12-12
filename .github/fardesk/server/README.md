@@ -57,7 +57,7 @@ Send both lines to Claude, or do it yourself on GitHub:
 2. Paste the two values between the empty quotes of `id_server` and `public_key`.
 3. Click **Commit changes**.
 
-A new build starts by itself (Actions tab). About 45 minutes later, the new installer is on the **Releases** page. Everyone who uses FarDesk needs this new version: older builds still look for the test servers.
+A new build starts by itself (Actions tab). About 40 minutes later, the new version is on the **Releases** page, and installed copies of FarDesk update to it by themselves within a day (once the `FARDESK_UPDATE_KEY` secret is set; see "Updates" in the main README). Until a copy has updated, it still uses the test servers.
 
 ## Keeping it running
 

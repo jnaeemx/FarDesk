@@ -12,16 +12,16 @@ Every replacement must match exactly once (or the number given). If RustDesk
 changes one of these lines upstream, the build stops here with a clear message
 instead of quietly shipping a half-branded app.
 """
-import json
 import re
 import shutil
 import sys
 from datetime import date
-from pathlib import Path
 
-ROOT = Path.cwd()
-HERE = Path(__file__).resolve().parent
-brand = json.loads((HERE / "brand.json").read_text(encoding="utf-8"))
+import fardesk_patch as fp
+
+ROOT = fp.ROOT
+HERE = fp.HERE
+brand = fp.load_brand()
 
 NAME = brand["app_name"].strip()
 PUBLISHER = brand["publisher"].strip()
@@ -48,30 +48,11 @@ changed = []
 
 
 def edit(rel, pairs):
-    """Replace each (old, new[, count]) in a file; old must occur exactly `count` times."""
-    path = ROOT / rel
-    text = path.read_text(encoding="utf-8")
-    for pair in pairs:
-        old, new = pair[0], pair[1]
-        count = pair[2] if len(pair) > 2 else 1
-        found = text.count(old)
-        if found != count:
-            sys.exit(f"{rel}: expected {count} of {old!r}, found {found}. "
-                     "RustDesk changed this file upstream; update apply_branding.py.")
-        text = text.replace(old, new)
-    path.write_text(text, encoding="utf-8")
-    changed.append(rel)
+    fp.edit(rel, pairs, changed)
 
 
 def edit_re(rel, pattern, repl, count=1):
-    path = ROOT / rel
-    text = path.read_text(encoding="utf-8")
-    new, n = re.subn(pattern, repl, text)
-    if n != count:
-        sys.exit(f"{rel}: expected {count} match of /{pattern}/, found {n}. "
-                 "RustDesk changed this file upstream; update apply_branding.py.")
-    path.write_text(new, encoding="utf-8")
-    changed.append(rel)
+    fp.edit_re(rel, pattern, repl, count, changed)
 
 
 # 1. App name. Everything else (window titles, the Windows service, registry keys,
@@ -101,7 +82,7 @@ copyright_line = f"Copyright © {YEAR} {PUBLISHER}. Based on RustDesk, © Pursla
 for rel in ["Cargo.toml", "libs/portable/Cargo.toml"]:
     edit(rel, [
         ('description = "RustDesk Remote Desktop"', f'description = "{DESCRIPTION}"'),
-        ('ProductName = "RustDesk"', f'ProductName = "{NAME}"'),
+        ('ProductName = "RustDesk"', f'ProductName = "{NAME}"\nCompanyName = "{PUBLISHER}"'),
         ('FileDescription = "RustDesk Remote Desktop"', f'FileDescription = "{DESCRIPTION}"'),
         ('OriginalFilename = "rustdesk.exe"', f'OriginalFilename = "{NAME}.exe"'),
     ])
