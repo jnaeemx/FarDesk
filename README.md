@@ -6,7 +6,7 @@
 
 <p align="center"><b>Free remote desktop for Windows: see and control a faraway PC with an ID and a password.</b></p>
 
-<p align="center"><a href="https://github.com/jnaeemx/FarDesk/releases/latest"><b>⬇ Download for Windows</b></a></p>
+<p align="center"><a href="https://github.com/jnaeemx/FarDesk/releases"><b>⬇ Download for Windows</b></a></p>
 
 ---
 
